@@ -1,0 +1,35 @@
+{
+  "dataset": "VeRi-776",
+  "checkpoint": "clip_senet_veri776-2.pth",
+  "epochs_trained": 40,
+  "num_classes": 770,
+  "num_queries": 1678,
+  "num_gallery": 11579,
+  "image_size": [
+    320,
+    320
+  ],
+  "backbone": "ResNeXt101-IBN-a",
+  "device": "mps",
+  "results_no_rerank": {
+    "mAP": 73.24,
+    "Rank-1": 91.78,
+    "Rank-5": 97.08,
+    "Rank-10": 98.15
+  },
+  "paper_reference": {
+    "mAP_no_rerank": 84.8,
+    "Rank-1_no_rerank": 97.4,
+    "mAP_rerank": 92.9,
+    "Rank-1_rerank": 98.7
+  },
+  "results_rerank": {
+    "mAP": 76.54,
+    "Rank-1": 92.79,
+    "Rank-5": 95.65,
+    "Rank-10": 97.74,
+    "k1": 20,
+    "k2": 6,
+    "lambda": 0.3
+  }
+}

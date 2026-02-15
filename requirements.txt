@@ -1,0 +1,19 @@
+# CLIP-SENet vehicle Re-ID (arXiv:2502.16815)
+# + MTMC Product dependencies
+# Python 3.9+
+
+# --- Core Re-ID ---
+torch>=1.10.0
+torchvision>=0.11.0
+open-clip-torch>=2.20.0
+PyYAML>=5.4.0
+Pillow>=8.0.0
+numpy>=1.21.0
+kagglehub>=0.2.0
+
+# --- MTMC Product ---
+ultralytics>=8.0.0        # YOLOv8 detection
+opencv-python>=4.6.0      # Video I/O & frame processing
+flask>=2.3.0              # Web dashboard server
+scipy>=1.9.0              # Hungarian algorithm for tracker
+tqdm>=4.64.0              # Progress bars

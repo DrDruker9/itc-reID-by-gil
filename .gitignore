@@ -1,0 +1,45 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+dist/
+build/
+
+# Virtual env
+.venv/
+venv/
+env/
+
+# Data and large files (don't commit datasets or checkpoints)
+data/
+videos/*.mp4
+videos/**/*.mp4
+*.pth
+*.pt
+*.zip
+*.part
+mtmc_product/uploads/
+
+# Results (optional: remove if you want to track results)
+results/eval_crops/
+results/mtmc_matches/*.jpg
+
+# IDE / editor
+.idea/
+.vscode/
+.cursor/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# Kaggle / cache
+.gdown_cache/

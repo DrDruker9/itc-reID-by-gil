@@ -1,0 +1,68 @@
+# CityTrack config (CityFlow V2 style)
+# Override with --config or env
+
+data:
+  root: "data/cityflow"           # CityFlow root (videos, annotations)
+  video_dir: "videos"            # subdir with camera folders
+  camera_ids: []                 # e.g. ["c041","c042","c043"] or leave [] to auto-detect
+  fps: 10.0
+  image_size: [1280, 720]        # for ReID crop resize
+
+# Zones and time (predefined; from CityFlow or manual)
+zones:
+  path: "data/cityflow/zones.json"   # { "c041": { "exit": [...], "entry": [...] }, ... }
+  # Zone pairs for successive cameras: (cam_A, exit_zone_id) -> (cam_B, entry_zone_id)
+  zone_pairs_path: "data/cityflow/zone_pairs.json"
+time:
+  T_out: 0.0       # exit timestamp threshold (paper: t_out < T_out for T_out)
+  T_in: 0.0        # enter timestamp threshold (t_in > T_in)
+  T_low: 0.0       # min travel time (seconds) between cams
+  T_upp: 120.0     # max travel time (seconds)
+  alpha: 2.0       # time penalty factor (Eq. 5)
+
+# Detection
+detection:
+  type: "yolo"     # "yolo" | "cascade_swin" (mmdet)
+  conf_thresh: 0.4
+  nms_iou: 0.45
+  classes: [2, 3, 5, 7]   # COCO: car, motorcycle, bus, truck
+  model: "yolov8x.pt"      # or yolov9e if available
+
+# ReID
+reid:
+  type: "resnet50"   # backbone for feature extractor
+  dim: 2048
+  checkpoint: null    # path to trained weights (CityFlow ReID)
+  ensemble: []       # list of checkpoints for ensemble; if empty use single model
+  image_size: [256, 256]
+
+# SCMT (Location-Aware: ByteTrack + StrongSORT + SSA, TRL, BT)
+scmt:
+  high_score_thresh: 0.5
+  low_score_thresh: 0.2
+  min_hits: 3
+  max_age: 30
+  iou_thresh: 0.5
+  use_ssa: true
+  use_trl: true
+  use_bt: true
+  trl_cosine_thresh: 0.3    # merge if mean cosine dist < this
+  trl_min_len: 5            # min trajectory length for TRL merge
+  stationary_vel_thresh: 2.0  # pixels/frame below = stationary
+
+# ICA (Box-Grained Matching)
+ica:
+  k: 6                       # for min-k in tracklet distance and k-reciprocal
+  k_reciprocal: 6
+  time_alpha: 2.0            # Eq. 5
+  occlusion_alpha: 0.5        # alpha_o in Eq. 8
+  occlusion_thre: 0.3         # r_thre
+  use_rerank: true
+  rerank_k1: 20
+  rerank_k2: 6
+
+# Evaluation
+eval:
+  output_dir: "outputs"
+  save_trajectories: true
+  format: "cityflow"         # CSV: global_id, camera_id, frame_id, bbox (x,y,w,h)

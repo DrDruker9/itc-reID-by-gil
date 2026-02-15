@@ -1,0 +1,532 @@
+% CLIP-SENet: Theoretical Foundations, Settings, and Algorithms
+% Deep explanation, figures, intuition, and examples. Paper: arXiv:2502.16815
+% Five-pass revision for depth, correctness, and pedagogy.
+
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{enumitem}
+\usepackage{hyperref}
+\usepackage{geometry}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage[most]{tcolorbox}
+\usepackage{tikz}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, calc, fit}
+
+\geometry{margin=2.5cm}
+\newtheorem{definition}{Definition}
+\newtheorem{remark}{Remark}
+\newtheorem{example}{Example}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\E}{\mathbb{E}}
+\DeclareMathOperator{\GAP}{GAP}
+\DeclareMathOperator{\softmax}{softmax}
+\DeclareMathOperator{\simil}{sim}
+
+% Intuition and key insight boxes
+\newtcolorbox{intuitionbox}{colback=blue!5!white, colframe=blue!75!black, title=\textbf{Intuition}, fonttitle=\bfseries}
+\newtcolorbox{keybox}{colback=green!5!white, colframe=green!60!black, title=\textbf{Key insight}, fonttitle=\bfseries}
+\newtcolorbox{examplebox}{colback=orange!5!white, colframe=orange!75!black, title=\textbf{Worked example}, fonttitle=\bfseries}
+
+\title{CLIP-SENet: Theory, Settings, and Algorithms\\[0.5em]
+\large Deep Mathematical Treatment with Figures, Intuition, and Examples}
+\author{Gils Learning Notes}
+\date{}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+%==============================================================================
+\section{Introduction and Paper Reference}
+%==============================================================================
+
+This document provides a self-contained theoretical treatment of \textbf{CLIP-SENet: CLIP-based Semantic Enhancement Network for Vehicle Re-identification} (\href{https://arxiv.org/abs/2502.16815}{arXiv:2502.16815}). Every equation is derived or stated precisely, with \textbf{figures}, \textbf{intuition} boxes, and \textbf{concrete examples} for deep understanding. All dataset statistics, hyperparameters, and reported scores (mAP, Rank-1, group count $G$, etc.) have been verified against the paper (Section III--IV, Tables I--VI).
+
+\subsection{Notation}
+\begin{itemize}[noitemsep]
+  \item $[X]_N$: batch of $N$ images (e.g.\ tensors of shape $N \times 3 \times H \times W$).
+  \item $T^a$: \emph{appearance} feature matrix, $N \times D$ ($D = 2048$).
+  \item $T^s$: \emph{raw semantic} feature matrix, $N \times D_s$ ($D_s$ e.g.\ 512).
+  \item $T^u$: \emph{fused} (appearance + semantic) feature matrix, $N \times 2048$.
+  \item $T^{s'}$: \emph{refined semantic} features after AFEM.
+  \item $T$: \emph{final} Re-ID embedding, $N \times 2048$.
+  \item $\theta$, $\varepsilon$: parameters of backbone and semantic encoder respectively.
+  \item $\oplus$: concatenation along the feature dimension.
+\end{itemize}
+
+%==============================================================================
+\section{Task: Vehicle Re-Identification}
+%==============================================================================
+
+\begin{definition}[Vehicle Re-Identification]
+  Given a \textbf{query} image of a vehicle (from one camera), the goal is to retrieve all images of the \textbf{same vehicle} (same identity) from a \textbf{gallery} of images captured by \emph{other} cameras. Query and gallery cameras do not overlap.
+\end{definition}
+
+\begin{intuitionbox}
+  Re-ID is \emph{retrieval}, not detection: you get one crop (query) and must find the same vehicle in a large set of crops (gallery). No overlap between query and gallery cameras avoids trivially matching by background; the model must rely on vehicle appearance and semantics.
+\end{intuitionbox}
+
+\subsection{Evaluation Metrics}
+\begin{itemize}
+  \item \textbf{mAP (mean Average Precision):} For each query, compute the area under the precision--recall curve when ranking the gallery by similarity to the query embedding; then average over all queries.
+  \item \textbf{Rank-$k$:} Percentage of queries for which the first correct match (same vehicle ID) appears within the top-$k$ retrieved gallery images.
+\end{itemize}
+
+\begin{examplebox}
+  \textbf{Retrieval example.} Query = one image of vehicle ID 42. Gallery = 100 images (IDs 10, 42, 42, 7, 42, 99, \ldots). Model outputs similarities (e.g.\ cosine) between query embedding and each gallery embedding. We rank gallery by decreasing similarity. Suppose the ranking is: 1st = ID 42, 2nd = ID 42, 3rd = ID 7, \ldots. Then for this query: \textbf{Rank-1 = 1} (first correct at position 1), \textbf{Rank-5 = 1}. mAP for this query is the area under the precision--recall curve over the ranked list (precision at each position where we add a relevant item).
+\end{examplebox}
+
+The paper reports mAP, Rank-1, and Rank-5 (Section IV-B, Table I). On VeRi-776, the full CLIP-SENet reaches \textbf{92.9\% mAP} and \textbf{98.7\% Rank-1} (Table IV).
+
+\begin{examplebox}
+  \textbf{mAP in one sentence.} For each query, we rank the gallery by similarity. At each position $k$ in the ranked list, we compute precision (fraction of top-$k$ that are relevant) and recall (fraction of all relevant found so far). The area under this precision--recall curve is Average Precision (AP) for that query. mAP is the mean of AP over all queries. So if most queries have their relevant gallery images ranked at the top, mAP is high.
+\end{examplebox}
+
+%==============================================================================
+\section{High-Level Idea and Design Choices}
+%==============================================================================
+
+The system combines three ideas:
+\begin{enumerate}
+  \item \textbf{Appearance features} from a deep CNN (ResNeXt101 with IBN) capture local, low-level visual details (texture, shape).
+  \item \textbf{Semantic features} from a vision--language image encoder (TinyCLIP) capture high-level, transferable semantics (e.g.\ vehicle type, color) \emph{without} any text or attribute labels at inference.
+  \item Raw semantic features are \textbf{noisy} for identity discrimination. The \textbf{AFEM} module refines them using learnable group-wise weights, effectively performing adaptive feature selection.
+\end{enumerate}
+
+The \textbf{final representation} is the sum of the fused vector $T^u$ and the refined semantic vector $T^{s'}$, trained with \textbf{smooth cross-entropy} (classification) and \textbf{supervised contrastive loss} (metric learning).
+
+\begin{keybox}
+  Appearance alone can confuse different cars that look similar; semantics (e.g.\ ``sedan'', ``red'') narrow the search. Combining both in one embedding and refining semantics with AFEM gives the best Re-ID performance (paper ablations, Table IV).
+\end{keybox}
+
+%==============================================================================
+\section{Architecture and Data Flow}
+%==============================================================================
+
+\subsection{Pipeline Overview}
+\begin{enumerate}
+  \item \textbf{Input:} Batch of images $[X]_N \in \R^{N \times 3 \times H \times W}$ (e.g.\ $H=W=320$).
+  \item \textbf{Backbone (Eq.\ 1):} $X \mapsto T^a \in \R^{N \times 2048}$ via ResNeXt101-IBN + GAP.
+  \item \textbf{SEM (Eq.\ 2--3):} $X \mapsto T^s$ (TinyCLIP), then $[T^s \oplus T^a] \mapsto T^u \in \R^{N \times 2048}$ via a linear layer.
+  \item \textbf{AFEM (Eq.\ 4):} $T^s \mapsto T^{s'}$ (refined semantic, same or projected dimension).
+  \item \textbf{Final (Eq.\ 5):} $T = T^u + T^{s'}$ (element-wise). Optionally project $T^{s'}$ to 2048 so dimensions match.
+  \item \textbf{Classifier:} $T \mapsto \hat{y}$ (logits over vehicle IDs) for training.
+  \item \textbf{Loss:} $L = L_{CE} + L_{SupCon}$ (Eq.\ 6--8).
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=0.6cm and 1.2cm, every node/.style={font=\small},
+  block/.style={rectangle, draw, minimum width=1.8cm, minimum height=0.5cm, align=center},
+  arrow/.style={-Stealth}]
+  \node[block, fill=blue!15] (X) {$[X]_N$};
+  \node[block, below left=of X, fill=gray!15] (backbone) {Backbone + GAP};
+  \node[block, below right=of X, fill=gray!15] (sem) {SEM $I(X)$};
+  \node[block, below=1.2 of X] (Ta) {$T^a$};
+  \node[block, below=1.2 of sem] (Ts) {$T^s$};
+  \node[block, below=of Ta, xshift=1.5cm] (concat) {Concat};
+  \node[block, below=of concat] (fc) {FC};
+  \node[block, below=of fc] (Tu) {$T^u$};
+  \node[block, below left=of Ts] (afem) {AFEM};
+  \node[block, below=of afem] (Tsp) {$T^{s'}$};
+  \node[block, below=2.2 of Tu] (add) {$T = T^u + T^{s'}$};
+  \node[block, below=of add] (cls) {Classifier};
+  \node[block, below=of cls, fill=red!10] (loss) {$L_{CE}+L_{SupCon}$};
+  \draw[arrow] (X) -- (backbone);
+  \draw[arrow] (X) -- (sem);
+  \draw[arrow] (backbone) -- (Ta);
+  \draw[arrow] (sem) -- (Ts);
+  \draw[arrow] (Ta) -- (concat);
+  \draw[arrow] (Ts) -- (concat);
+  \draw[arrow] (concat) -- (fc);
+  \draw[arrow] (fc) -- (Tu);
+  \draw[arrow] (Ts) -- (afem);
+  \draw[arrow] (afem) -- (Tsp);
+  \draw[arrow] (Tu) -- (add);
+  \draw[arrow] (Tsp) -- (add);
+  \draw[arrow] (add) -- (cls);
+  \draw[arrow] (cls) -- (loss);
+  \draw[arrow] (add) -- ++(0,-0.4) -| (loss);
+\end{tikzpicture}
+\caption{CLIP-SENet architecture and data flow (Paper Fig.\ 2). One branch: CNN $\to T^a$; other: TinyCLIP $\to T^s$; fusion $\to T^u$; AFEM refines $T^s \to T^{s'}$; final $T = T^u + T^{s'}$; classifier and loss for training.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Tensor Dimensions (Typical)}
+\begin{center}
+\begin{tabular}{ll}
+  \toprule
+  Symbol & Shape \\
+  \midrule
+  $[X]_N$ & $(N, 3, 320, 320)$ \\
+  $T^a$   & $(N, 2048)$ \\
+  $T^s$   & $(N, D_s)$, $D_s \in \{512, 768\}$ \\
+  $T^s \oplus T^a$ & $(N, D_s + 2048)$ \\
+  $T^u$   & $(N, 2048)$ \\
+  $T^{s'}$ & $(N, D_s)$ or $(N, 2048)$ after projection \\
+  $T$     & $(N, 2048)$ \\
+  $\hat{y}$ & $(N, K)$ (logits, $K$ = number of vehicle IDs) \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\begin{examplebox}
+  \textbf{Batch dimension walk-through.} Take $N=128$, $K=576$ (VeRi-776 train IDs), $D_s=512$, $G=32$. Then: $[X]_N$ is $128\times 3\times 320\times 320$; $T^a$ is $128\times 2048$; $T^s$ is $128\times 512$; concat is $128\times 2560$; $T^u$ is $128\times 2048$; AFEM input/output $128\times 512$; after projection $T^{s'}$ is $128\times 2048$; $T$ is $128\times 2048$; $\hat{y}$ is $128\times 576$.
+\end{examplebox}
+
+%==============================================================================
+\section{CNN Backbone (Section III-A, Eq.\ 1)}
+%==============================================================================
+
+\subsection{Role}
+The backbone extracts \emph{appearance} features: local, discriminative visual patterns (edges, textures, parts) that help distinguish different vehicles.
+
+\subsection{Choice of Architecture}
+The paper uses \textbf{ResNeXt101} with \textbf{IBN (Instance-Batch Normalization)}. IBN mixes instance normalization and batch normalization, improving generalization across domains and viewpoints (e.g.\ different cameras, lighting). The final fully connected classification layer is \textbf{removed}; only the feature map before that layer is used.
+
+\begin{intuitionbox}
+  \textbf{Why IBN?} Instance normalization removes style/illumination information (good for cross-camera invariance); batch normalization stabilizes training. IBN applies both in different layers, so the network keeps discriminative content while becoming less sensitive to camera-specific appearance. This is especially useful in Re-ID where query and gallery come from different cameras.
+\end{intuitionbox}
+
+\subsection{Mathematical Formulation}
+\begin{equation}\label{eq:backbone}
+  T^a = \GAP\bigl( f_{\mathrm{backbone}}([X]_N; \theta) \bigr) \in \R^{N \times D}
+\end{equation}
+\begin{itemize}
+  \item $f_{\mathrm{backbone}}(\cdot;\theta)$: ResNeXt101-IBN up to (and excluding) the last FC layer. Input: $N$ images; output: feature map of shape $N \times C \times h \times w$ (e.g.\ $C=2048$, $h=w=10$ for input $224\times224$).
+  \item $\GAP$: global average pooling over the spatial dimensions $(h,w)$, so $\GAP(\cdot) \in \R^{N \times C}$. Here $C = D = 2048$.
+\end{itemize}
+
+\subsection{Global Average Pooling}
+For a single feature map $F \in \R^{C \times h \times w}$,
+\[
+  \GAP(F)_c = \frac{1}{hw} \sum_{i=1}^{h} \sum_{j=1}^{w} F_{c,i,j}.
+\]
+This yields one value per channel, giving a $C$-dimensional vector per sample and making the representation invariant to spatial shifts while preserving channel-wise information.
+
+\begin{intuitionbox}
+  \textbf{Why GAP?} It collapses spatial locations into a single vector. So the backbone output is ``what'' (channel activations) without ``where''. For Re-ID we care more about presence of parts/patterns than exact position; GAP also reduces parameters (no extra FC) and often generalizes better than a large FC.
+\end{intuitionbox}
+
+\begin{examplebox}
+  \textbf{GAP numeric example.} One sample, $C=2$, $h=w=2$. Feature map $F$: channel 0 has values $[1,2;3,4]$, channel 1 has $[0,1;1,0]$. Then $\GAP(F)_0 = (1+2+3+4)/4 = 2.5$, $\GAP(F)_1 = (0+1+1+0)/4 = 0.5$. Output vector: $(2.5, 0.5)$.
+\end{examplebox}
+
+%==============================================================================
+\section{Semantic Extraction Module --- SEM (Section III-B, Eq.\ 2--3)}
+%==============================================================================
+
+\subsection{Role}
+SEM provides \emph{semantic} features that capture high-level concepts (vehicle type, color, style) from a vision--language model's \textbf{image encoder only}---no text or attribute labels are used at training or test time.
+
+\subsection{TinyCLIP}
+TinyCLIP is a distilled, lightweight version of CLIP (ViT-B/32): same semantic space and similar behaviour with fewer parameters. The image encoder $I(\cdot;\varepsilon)$ maps an image to an embedding in $\R^{D_s}$ (e.g.\ $D_s = 512$).
+
+\begin{intuitionbox}
+  \textbf{Why semantics help Re-ID.} Two cars can look similar locally (same shape, color) but be different identities. Semantic features (e.g.\ from CLIP) encode ``sedan'', ``red'', ``SUV'' and help disambiguate when combined with appearance. They are also transferable across datasets because they were trained on large vision--language data, not only vehicle IDs.
+\end{intuitionbox}
+
+\subsection{Raw Semantic Features (Eq.\ 2)}
+\begin{equation}\label{eq:Ts}
+  T^s = I([X]_N; \varepsilon) \in \R^{N \times D_s}
+\end{equation}
+Each row of $T^s$ is the semantic embedding of the corresponding input image. These features are \emph{generic} (trained for vision--language alignment) and can be noisy for fine-grained identity discrimination; hence the need for AFEM.
+
+\subsection{Fusion with Appearance (Eq.\ 3)}
+Appearance $T^a$ and semantics $T^s$ are concatenated and projected to a common space:
+\begin{equation}\label{eq:Tu}
+  T^u = \mathrm{FC}\bigl( [T^s \oplus T^a] \bigr) \in \R^{N \times 2048}.
+\end{equation}
+\begin{itemize}
+  \item $[T^s \oplus T^a]$: concatenation along the feature dimension, so shape $(N, D_s + D) = (N, D_s + 2048)$.
+  \item $\mathrm{FC}$: a linear layer (optionally with bias) from $D_s + 2048$ to $2048$. So $T^u$ has the same dimension as $T^a$ and can be added later to $T^{s'}$ (after projecting $T^{s'}$ to 2048 if needed).
+\end{itemize}
+This fusion allows the gradient to flow to both the backbone and the semantic encoder and encourages a joint representation that is both discriminative (appearance) and semantically coherent.
+
+%==============================================================================
+\section{Adaptive Fine-Grained Enhancement Module --- AFEM (Section III-C, Eq.\ 4)}
+%==============================================================================
+
+\subsection{Role}
+Raw $T^s$ contains information that is useful for identity (e.g.\ certain attributes) and information that is not. AFEM \textbf{refines} $T^s$ by learning per-group weights so that useful semantic dimensions are emphasized and others suppressed, acting as \emph{adaptive attention} over semantic groups.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=0.5cm, every node/.style={font=\small},
+  block/.style={rectangle, draw, minimum height=0.45cm},
+  small/.style={minimum width=1cm}]
+  \node[block, minimum width=2.2cm] (Ts) {$T^s \in \R^{D_s}$};
+  \node[block, below=of Ts, minimum width=2.2cm] (flin) {$f_{\mathrm{linear}}$ (Linear+BN+ReLU)};
+  \node[block, below=of flin, minimum width=2.2cm] (out) {output $D_s$};
+  \node[below left=0.8 and 0.3 of out] (grp0) {group 0};
+  \node[below=0.4 of grp0] (grp1) {group 1};
+  \node[below=0.2 of grp1] (dots) {$\vdots$};
+  \node[below=0.2 of dots] (grpG) {group $G$};
+  \node[below right=0.8 and 0.3 of out] (w0) {$w_0$};
+  \node[below=0.4 of w0] (w1) {$w_1$};
+  \node[below=0.2 of w1] (dots2) {$\vdots$};
+  \node[below=0.2 of dots2] (wG) {$w_G$};
+  \node[block, below=2.8 of out, minimum width=2.8cm] (weighted) {$\sum_i w_i \otimes \mathrm{group}_i$};
+  \node[block, below=0.5 of weighted, minimum width=2.8cm] (add) {$+ \;\; f_{\mathrm{linear}}(T^s)$};
+  \node[block, below=0.4 of add, minimum width=2.2cm] (Tsp) {$T^{s'}$};
+  \draw[-Stealth] (Ts) -- (flin);
+  \draw[-Stealth] (flin) -- (out);
+  \draw[-Stealth] (out) -- (weighted);
+  \draw[-Stealth] (flin) -- (add);
+  \draw[-Stealth] (weighted) -- (add);
+  \draw[-Stealth] (add) -- (Tsp);
+\end{tikzpicture}
+\caption{AFEM: $T^s$ is transformed by $f_{\mathrm{linear}}$, split into $G+1$ groups, each scaled by learnable $w_i$, then summed and added to the original $f_{\mathrm{linear}}(T^s)$ to get $T^{s'}$.}
+\label{fig:afem}
+\end{figure}
+
+\subsection{Mechanism}
+\begin{enumerate}
+  \item Apply a shared transformation: $f_{\mathrm{linear}}(T^s)$ where $f_{\mathrm{linear}}$ is Linear $\to$ BatchNorm $\to$ ReLU. Output dimension equals input (e.g.\ $D_s$).
+  \item Split the output into $G+1$ \textbf{groups} (e.g.\ $G=32$, so 33 groups). Each group has dimension $d = D_s/(G+1)$ (assuming divisibility; otherwise padding or projection is used).
+  \item For each group $i \in \{0,\ldots,G\}$, there is a learnable weight vector $w_i \in \R^d$, initialized (e.g.\ from $\mathcal{N}(0,1)$) and trained with backprop.
+  \item The refined feature is the sum of the linear output and a weighted version of itself: identity branch plus group-weighted branch.
+\end{enumerate}
+
+\subsection{Formula (Eq.\ 4)}
+Let $f_{\mathrm{linear}}(T^s)$ have its feature dimension split into $G+1$ segments. Denote by $f_{\mathrm{linear}}^{(i)}(T^s) \in \R^{N \times d}$ the $i$-th segment. Then
+\begin{equation}\label{eq:afem}
+  T^{s'} = f_{\mathrm{linear}}(T^s) + \sum_{i=0}^{G} w_i \otimes f_{\mathrm{linear}}^{(i)}(T^s).
+\end{equation}
+Here $\otimes$ denotes \textbf{element-wise product} (broadcasting): $w_i$ is applied to each of the $N$ rows of $f_{\mathrm{linear}}^{(i)}(T^s)$, so $(w_i \otimes f_{\mathrm{linear}}^{(i)}(T^s))_{n,:} = w_i \odot (f_{\mathrm{linear}}^{(i)}(T^s))_{n,:}$ in $\R^d$. The sum over $i$ concatenates the $G+1$ segments back to dimension $D_s$.
+
+\subsection{Interpretation}
+The term $\sum_i w_i \otimes f_{\mathrm{linear}}^{(i)}(T^s)$ rescales each group by a learned vector. Groups corresponding to discriminative attributes get larger $w_i$; noisy or irrelevant groups get smaller $w_i$. Thus AFEM performs \emph{channel-wise} (or group-wise) attention without introducing extra cross-sample attention.
+
+\begin{examplebox}
+  \textbf{AFEM group sizes.} $D_s = 512$, $G = 32$ $\Rightarrow$ $G+1 = 33$ groups. Then $512/33$ is not an integer; in practice we either pad $T^s$ to $528$ (so $528/33 = 16$ per group) or use $G=31$ so $512/32 = 16$. Paper reports best at $G=32$ (Table V); implementation may use an internal projection so the effective dimension is divisible by 33.
+\end{examplebox}
+
+\subsection{Ablation}
+The paper (Table V) ablates the number of groups; $G=32$ gives the best mAP (e.g.\ 92.9\% with other components).
+
+%==============================================================================
+\section{Final Representation and Classifier (Section III-C, Eq.\ 5)}
+%==============================================================================
+
+\subsection{Final Embedding}
+\begin{equation}\label{eq:T}
+  T = T^u + T^{s'} \in \R^{N \times 2048}.
+\end{equation}
+If $T^{s'}$ is in $\R^{N \times D_s}$, a linear projection $T^{s'} \mapsto \R^{N \times 2048}$ is applied before the sum so that dimensions match.
+
+\begin{intuitionbox}
+  \textbf{Why add $T^u + T^{s'}$ instead of concatenating?} Addition keeps the embedding dimension fixed (2048) and behaves like a \emph{residual}: the refined semantics $T^{s'}$ additively correct or enhance the fused representation $T^u$. The network can learn to use $T^{s'}$ for dimensions where semantics help and leave $T^u$ dominant elsewhere. Concatenation would double the dimension and require a heavier classifier.
+\end{intuitionbox}
+
+$T$ is the \textbf{vehicle Re-ID embedding} used for:
+\begin{itemize}
+  \item \textbf{Training:} fed to a classifier for $L_{CE}$ and used in $L_{SupCon}$.
+  \item \textbf{Retrieval:} at test time, query and gallery images are passed through the network (without the classifier); their embeddings $T$ are compared by cosine similarity or L2 distance to rank the gallery.
+\end{itemize}
+
+\subsection{Classifier}
+A single linear layer maps $T$ to logits over vehicle IDs:
+\[
+  \hat{y} = W T + b \in \R^{N \times K},
+\]
+where $K$ is the number of training identities. Only used during training for the cross-entropy term.
+
+%==============================================================================
+\section{Losses (Section III-C, Eq.\ 6--8)}
+%==============================================================================
+
+\subsection{Smooth Cross-Entropy (Eq.\ 6)}
+Standard cross-entropy with \textbf{label smoothing}: instead of a one-hot label, we use a soft target that assigns $1-\varepsilon$ to the true class and spreads $\varepsilon$ over the other $K-1$ classes (each gets $\varepsilon/(K-1)$). Let $\hat{p}_i = \softmax(\hat{y}_i) \in \R^K$. Then
+\begin{equation}\label{eq:ce}
+  L_{CE} = -\frac{1}{N} \sum_{i=1}^{N} \sum_{k=1}^{K} \tilde{y}_i^{(k)} \log \hat{p}_i^{(k)}.
+\end{equation}
+With one-hot $y_i$ and smoothing only over the non-target classes (standard formulation):
+\[
+  L_{CE} = -\frac{1}{N} \sum_{i=1}^{N} \left[ (1-\varepsilon) \log \hat{p}_i^{(y_i)} + \frac{\varepsilon}{K-1} \sum_{k \neq y_i} \log \hat{p}_i^{(k)} \right].
+\]
+Typical value: $\varepsilon = 0.1$. Smoothing reduces overconfidence and can improve generalization.
+
+\begin{intuitionbox}
+  \textbf{Why label smoothing?} Hard one-hot labels push the model to assign probability 1 to the true class and 0 to others, which can lead to overconfident, poorly calibrated predictions. Smoothing (e.g.\ 0.9 and 0.1/(K-1)) encourages the model to be less overconfident and often improves generalization and calibration.
+\end{intuitionbox}
+
+\begin{examplebox}
+  \textbf{Label smoothing numeric.} $K=3$, true class $y_i=2$, $\varepsilon=0.1$. Soft target: $\tilde{y}_i = (0.05, 0.05, 0.9)$ (classes 1,2,3). So we encourage the model to put 0.9 on class 2 and 0.05 on each other class, instead of (0,0,1).
+\end{examplebox}
+
+\subsection{Supervised Contrastive Loss (Eq.\ 7)}
+For each anchor $i$, define positives $\mathcal{P}_i = \{ j \neq i : y_j = y_i \}$ (same identity) and use all other samples in the batch as negatives for the denominator. Embeddings are normalized; similarity is dot product (or cosine). Then
+\begin{equation}\label{eq:supcon}
+  L_{SupCon} = -\frac{1}{N} \sum_{i=1}^{N} \frac{1}{|\mathcal{P}_i|} \sum_{p \in \mathcal{P}_i} \log \frac{ \exp(\simil(T_i, T_p) / \tau) }{ \sum_{k \neq i} \exp(\simil(T_i, T_k) / \tau) }.
+\end{equation}
+Here $\simil(T_i, T_k) = T_i^\top T_k$ if $T$ is L2-normalized (cosine similarity), and $\tau > 0$ is the temperature (e.g.\ $\tau = 0.07$). This loss pulls same-ID embeddings together and pushes different-ID embeddings apart.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=0.9, every node/.style={font=\small}]
+  \draw[gray] (0,0) circle (2.2);
+  \node at (0,0) {embedding space};
+  \fill[blue] (0.8,0.5) circle (0.12);
+  \node[above right] at (0.8,0.5) {anchor $T_i$};
+  \fill[blue] (0.5,0.9) circle (0.1);
+  \fill[blue] (1.0,0.2) circle (0.1);
+  \node[right] at (1.2,0.55) {positives};
+  \fill[red] (-1.2,-0.6) circle (0.1);
+  \fill[red] (-0.4,-1.0) circle (0.1);
+  \fill[red] (0.3,-0.8) circle (0.1);
+  \node[left] at (-1.4,-0.5) {negatives};
+  \draw[blue, thick, -Stealth] (0.8,0.5) -- (0.65,0.7);
+  \draw[blue, thick, -Stealth] (0.8,0.5) -- (0.95,0.35);
+  \draw[red, thick, -Stealth] (-1.0,-0.5) -- (-0.5,-0.3);
+  \node[below, align=center] at (0,-2.4) {SupCon: pull positives toward anchor,\\push negatives away (small $\simil(T_i,T_j)$)};
+\end{tikzpicture}
+\caption{Supervised contrastive loss: anchor (blue), same-ID positives (blue); different-ID negatives (red). Loss encourages high similarity to positives and low similarity to negatives.}
+\label{fig:supcon}
+\end{figure}
+
+\begin{intuitionbox}
+  \textbf{Why contrastive?} Classification loss alone does not explicitly enforce that \emph{embeddings} of the same ID are close and different IDs are far. SupCon does exactly that in the embedding space, which is what we need for retrieval: query and gallery are compared by embedding similarity. Temperature $\tau$ small (e.g.\ 0.07) sharpens the distribution and emphasizes hard negatives.
+\end{intuitionbox}
+
+\begin{examplebox}
+  \textbf{SupCon one term.} Anchor $i$, one positive $p$, batch of 128. Suppose $\simil(T_i,T_p)=0.8$, and $\sum_{k \neq i} e^{\simil(T_i,T_k)/\tau} = 100$ (dominated by many negatives). Then the term is $-\log(e^{0.8/0.07} / 100) \approx -\log(\text{large}/100)$. Lower loss when positive similarity is high and negative similarities are low.
+\end{examplebox}
+
+\subsection{Total Loss (Eq.\ 8)}
+\begin{equation}\label{eq:total}
+  L = L_{CE} + L_{SupCon}.
+\end{equation}
+Both terms are backpropagated; the same embedding $T$ is used for the classifier (hence $L_{CE}$) and for $L_{SupCon}$.
+
+%==============================================================================
+\section{Training Protocol and Settings (Section IV-B)}
+%==============================================================================
+
+\subsection{Data Sampling}
+Each batch is formed by sampling a fixed number of \textbf{identities} and a fixed number of \textbf{instances} per identity (e.g.\ 16 IDs $\times$ 8 images per ID, batch size 128). This ensures every batch has multiple images per identity for the contrastive term.
+
+\begin{keybox}
+  Without multiple instances per ID in a batch, $\mathcal{P}_i$ would often be empty and $L_{SupCon}$ would be undefined or need special handling. The 16$\times$8 design guarantees at least 7 positives per anchor (excluding itself).
+\end{keybox}
+
+\subsection{Hyperparameters (Paper)}
+\begin{center}
+\begin{tabular}{lcc}
+  \toprule
+  Setting & VeRi-776 & VehicleID / VeRi-Wild \\
+  \midrule
+  Input size & $320 \times 320$ & $320 \times 320$ \\
+  Optimizer & Adam & Adam \\
+  Initial learning rate & $5 \times 10^{-4}$ & $3.5 \times 10^{-4}$ \\
+  Scheduler & Cosine annealing & WarmupMultiStepLR \\
+  Epochs & 24 & 120 \\
+  Batch size & 128 & 128 \\
+  Sampler & 16 IDs $\times$ 8 images & Same \\
+  $\varepsilon$ (label smoothing) & 0.1 & 0.1 \\
+  $\tau$ (SupCon temperature) & 0.07 & 0.07 \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Algorithm: Training Loop}
+\begin{algorithm}[H]
+\caption{CLIP-SENet training (high level)}
+\begin{algorithmic}[1]
+\Require Training set $\{(x_n, y_n)\}$; hyperparameters (lr, $\varepsilon$, $\tau$, $G$, batch layout).
+\State Initialize backbone, SEM (TinyCLIP), AFEM, fusion FC, classifier.
+\For{epoch $= 1$ to $M$}
+  \For{each batch $\mathcal{B}$ (e.g.\ 16 IDs $\times$ 8 images)}
+    \State $T^a \gets \GAP(f_{\mathrm{backbone}}(X; \theta))$
+    \State $T^s \gets I(X; \varepsilon)$; \quad $T^u \gets \mathrm{FC}([T^s \oplus T^a])$
+    \State $T^{s'} \gets \mathrm{AFEM}(T^s)$; \quad $T \gets T^u + \mathrm{proj}(T^{s'})$
+    \State $\hat{y} \gets \mathrm{Classifier}(T)$
+    \State $L_{CE} \gets$ smooth cross-entropy($\hat{y}$, $y$; $\varepsilon$)
+    \State $L_{SupCon} \gets$ supervised contrastive($T$, $y$; $\tau$)
+    \State $L \gets L_{CE} + L_{SupCon}$; \quad backprop and update parameters
+  \EndFor
+  \State Update learning rate (e.g.\ cosine)
+\EndFor
+\State \Return Trained model (embedding extractor + optional classifier)
+\end{algorithmic}
+\end{algorithm}
+
+%==============================================================================
+\section{Evaluation Protocol (Section IV-B)}
+%==============================================================================
+
+\begin{itemize}
+  \item \textbf{VeRi-776:} mAP, Rank-1, Rank-5; optional re-ranking (e.g.\ k-reciprocal) for higher mAP.
+  \item \textbf{VehicleID:} Rank-1, Rank-5 on Small / Medium / Large test sets.
+  \item \textbf{VeRi-Wild:} mAP, Rank-1 on small / medium / large subsets.
+\end{itemize}
+Query and gallery sets are defined by the dataset (no camera overlap between query and gallery). Embeddings are extracted with the trained model (no classifier); ranking is by cosine similarity or L2 distance.
+
+\begin{keybox}
+  \textbf{Re-ranking} (e.g.\ k-reciprocal encoding) post-processes the initial ranking using neighbor relationships in the embedding space and often improves mAP by a few points. The paper applies re-ranking for VeRi-776 (config: $k_1=20$, $k_2=6$); Table I reports results with and without it.
+\end{keybox}
+
+%==============================================================================
+\section{Datasets (Section IV-A)}
+%==============================================================================
+
+\begin{center}
+\begin{tabular}{lrrrr}
+  \toprule
+  Dataset & Images & IDs & Cameras & Notes \\
+  \midrule
+  VeRi-776   & 51,035 & 776  & 20 & Type, color, etc. \\
+  VehicleID  & 221,763 & 26,267 & 1 & Partial attributes \\
+  VeRi-Wild  & 416,314 & 40,671 & 174 & Type, color, etc. \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\textbf{VeRi-776 split (paper, Section IV-A, Table II):} 576 IDs for training (37,778 images), 200 IDs for test; 1,678 query images, remainder as gallery. Total 51,035 images, 776 vehicle identities across 20 cameras. These counts are the official split used in the paper for Table I and IV.
+
+%==============================================================================
+\section{Takeaways for Deep Understanding}
+%==============================================================================
+
+\begin{enumerate}
+  \item \textbf{Two streams then fuse:} Appearance (CNN) and semantics (CLIP) are complementary; fusion by concatenation + FC gives $T^u$; AFEM refines only the semantic part so the model can learn which semantic dimensions matter for Re-ID.
+  \item \textbf{AFEM is group-wise attention:} Splitting $f_{\mathrm{linear}}(T^s)$ into $G+1$ groups and scaling by learnable $w_i$ lets the network emphasize discriminative semantic channels and suppress noise---without extra parameters for cross-sample attention.
+  \item \textbf{Residual-style final embedding:} $T = T^u + T^{s'}$ keeps dimension 2048 and lets refined semantics additively improve the fused vector; training is stable and the same $T$ is used for both classification loss and contrastive loss.
+  \item \textbf{Two losses together:} $L_{CE}$ trains the classifier and encourages correct ID prediction; $L_{SupCon}$ trains the embedding so same-ID samples are close and different-ID samples are far. Both are necessary for strong retrieval.
+  \item \textbf{Batch design matters:} 16 IDs $\times$ 8 images guarantees multiple positives per anchor for SupCon; without it, contrastive learning would be ineffective.
+\end{enumerate}
+
+%==============================================================================
+\section{Summary of Equations}
+%==============================================================================
+
+\begin{align}
+  T^a &= \GAP(f_{\mathrm{backbone}}([X]_N;\theta)) \in \R^{N \times D} \tag{1} \\
+  T^s &= I([X]_N;\varepsilon) \in \R^{N \times D_s} \tag{2} \\
+  T^u &= \mathrm{FC}([T^s \oplus T^a]) \in \R^{N \times 2048} \tag{3} \\
+  T^{s'} &= f_{\mathrm{linear}}(T^s) + \sum_{i=0}^{G} w_i \otimes f_{\mathrm{linear}}^{(i)}(T^s) \tag{4} \\
+  T &= T^u + T^{s'} \tag{5} \\
+  L_{CE} &= -\frac{1}{N}\sum_i \sum_k \tilde{y}_i^{(k)} \log \hat{p}_i^{(k)} \quad \text{(smooth)} \tag{6} \\
+  L_{SupCon} &= -\frac{1}{N}\sum_i \frac{1}{|\mathcal{P}_i|}\sum_{p \in \mathcal{P}_i} \log \frac{ e^{\simil(T_i,T_p)/\tau} }{ \sum_{k \neq i} e^{\simil(T_i,T_k)/\tau} } \tag{7} \\
+  L &= L_{CE} + L_{SupCon} \tag{8}
+\end{align}
+
+%==============================================================================
+\section*{References}
+%==============================================================================
+
+\begin{itemize}
+  \item CLIP-SENet: CLIP-based Semantic Enhancement Network for Vehicle Re-identification. arXiv:2502.16815.
+  \item Section III: Method (Backbone, SEM, AFEM, Losses).
+  \item Section IV: Experiments (datasets, implementation details, evaluation, ablations).
+\end{itemize}
+
+\end{document}

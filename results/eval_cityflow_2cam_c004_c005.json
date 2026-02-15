@@ -1,0 +1,38 @@
+{
+  "dataset": "CityFlowV2",
+  "scene": "S01",
+  "split": "train",
+  "camera_a": "c004",
+  "camera_b": "c005",
+  "checkpoint": "clip_senet_veri776-2.pth",
+  "fps": 10.0,
+  "bias_a": 2.177,
+  "bias_b": 2.235,
+  "num_tracklets_a": 81,
+  "num_tracklets_b": 94,
+  "shared_ids": 80,
+  "travel_time": {
+    "expected_dt": 6.24,
+    "t_min": 0.04,
+    "t_max": 75.64,
+    "calibrated_from_gt": true
+  },
+  "results": {
+    "appearance_plus_time_gate": {
+      "mAP": 53.41,
+      "Rank-1": 35.0,
+      "Rank-5": 78.75,
+      "Rank-10": 95.0,
+      "num_queries": 81,
+      "num_valid_queries": 80
+    },
+    "appearance_only": {
+      "mAP": 43.68,
+      "Rank-1": 26.25,
+      "Rank-5": 63.75,
+      "Rank-10": 85.0,
+      "num_queries": 81,
+      "num_valid_queries": 80
+    }
+  }
+}
