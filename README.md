@@ -1,23 +1,16 @@
-# CLIP-SENet Vehicle Re-ID + MTMC Product
+# CLIP-SENet Vehicle Re-ID + MTMC Product (Submission)
 
-End-to-end vehicle re-identification system based on [CLIP-SENet (arXiv:2502.16815)](https://arxiv.org/abs/2502.16815), with a **multi-camera vehicle tracking product** that re-identifies vehicles across two traffic cameras with temporal scoring.
+Vehicle re-identification and multi-camera tracking based on [CLIP-SENet](https://arxiv.org/abs/2502.16815). This submission uses the **CityFlowV2 dataset** and the **CityFlow-trained CLIP-SENet** checkpoint only.
 
 ---
 
-## Benchmark Results (VeRi-776)
+## Contents
 
-| Metric | Ours (no re-rank) | Ours (re-rank) | Paper (no re-rank) | Paper (re-rank) |
-|--------|-------------------|----------------|--------------------| --------------- |
-| **mAP** | 73.24% | 76.54% | 84.8% | 92.9% |
-| **Rank-1** | 91.78% | 92.79% | 97.4% | 98.7% |
-| **Rank-5** | 97.08% | 95.65% | — | — |
-| **Rank-10** | 98.15% | 97.74% | — | — |
-
-- **Checkpoint:** `clip_senet_veri776-2.pth` (40 epochs, A100, ResNeXt101-IBN-a backbone)
-- **Full results JSON:** `results/eval_veri776.json`
-- **Retrieval crops (50 queries, top-10 each):** `results/eval_crops/`
-  - Each query folder contains the query image + 10 gallery retrievals, labelled `correct` / `wrong`
-  - Summary: `results/eval_crops/retrieval_results.json`
+- **Datasets:** CityFlowV2 under `data/cityflow_v2/extracted/` (train/validation/test splits, S01–S06, cameras c001–c046).
+- **Model:** Only the **CityFlow-trained** checkpoint is used: `checkpoints/clip_senet_cityflow.pth` (see [Checkpoints](#checkpoints)).
+- **Architecture:** Full CLIP-SENet code is in `clip_senet/` (model, backbone, SEM, AFEM, losses, evaluation).
+- **App:** MTMC dashboard runs detection, tracking, and cross-camera re-ID; works with the CityFlow checkpoint and two input videos.
+- **Example videos:** Pre-generated re-ID examples (same vehicle across two cameras) are in `results/reid_example_c001_c002/`, `results/reid_example_c001_c004/`, `results/reid_example_c004_c005/` (side-by-side images and MTMC videos).
 
 ---
 
@@ -29,31 +22,21 @@ End-to-end vehicle re-identification system based on [CLIP-SENet (arXiv:2502.168
 pip install -r requirements.txt
 ```
 
-Requires Python 3.10+ and PyTorch with MPS (Apple Silicon) or CUDA support.
+Requires Python 3.10+ and PyTorch (CUDA or MPS for GPU).
 
-### 2. Download the VeRi-776 dataset (for evaluation)
+### 2. Checkpoint
 
-```bash
-pip install kagglehub
-python -c "import kagglehub; print(kagglehub.dataset_download('abhyudaya12/veri-vehicle-re-identification-dataset'))"
+Place the CityFlow-trained checkpoint at:
+
+```
+checkpoints/clip_senet_cityflow.pth
 ```
 
-### 3. Run evaluation with retrieval crops
+See **Checkpoints** below.
 
-```bash
-python scripts/eval_local.py \
-  --ckpt clip_senet_veri776-2.pth \
-  --data <VERI_DATA_ROOT> \
-  --image-size 320 \
-  --rerank \
-  --save-crops \
-  --num-vis 50 \
-  --top-k 10
-```
+### 3. Run the MTMC app
 
-This runs on **MPS** (Apple Silicon) or CUDA automatically. Results and crops are saved to `results/`.
-
-### 4. Run the MTMC product (multi-camera dashboard)
+From the **project root**:
 
 ```bash
 python -m mtmc_product.run --config mtmc_product/config.yaml
@@ -61,92 +44,104 @@ python -m mtmc_product.run --config mtmc_product/config.yaml
 
 Open **http://localhost:8080** in your browser.
 
-#### Using the dashboard:
+- **Upload** two video files (Camera 1 and Camera 2), or place videos in `videos/` and set paths in `mtmc_product/config.yaml`.
+- Click **Start** to run detection, tracking, and cross-camera re-ID.
+- Matches and crops are saved to `results/mtmc_matches/`.
 
-1. **Upload two video files** using the upload panel at the top (Camera 1 and Camera 2)
-2. Adjust **Expected Travel Time**, **Tolerance**, and **Min Confidence** as needed
-3. Click **Start** to begin processing
-4. Watch real-time detection, tracking, and cross-camera matches appear in the dashboard
-5. Match crops and results are automatically saved to `results/mtmc_matches/`
+Config uses relative paths: `checkpoints/clip_senet_cityflow.pth` and `videos/...` (or upload via the UI).
 
 ---
 
-## How It Works
+## Checkpoints
 
-### CLIP-SENet Architecture (Re-ID model)
+Only the **CityFlow-trained** model is used in this submission:
 
-1. **ResNeXt101-IBN-a backbone** extracts appearance features (2048-d)
-2. **SEM (Semantic Extraction Module)** uses a frozen CLIP ViT-B/32 encoder to get semantic features (512-d)
-3. **AFEM (Adaptive Fine-grained Enhancement Module)** refines semantic features with learnable group weights
-4. Features are fused and L2-normalised for retrieval
+| File | Description |
+|------|-------------|
+| `checkpoints/clip_senet_cityflow.pth` | CLIP-SENet fine-tuned on CityFlowV2 (from VeRi776 pretrain). Used by the app and all CityFlow evaluation scripts. |
 
-### MTMC Product Pipeline
-
-1. **Detection** — YOLOv8 detects all COCO vehicle classes (car, truck, bus, motorcycle, bicycle)
-2. **Tracking** — BoT-SORT assigns per-camera track IDs
-3. **Feature Extraction** — CLIP-SENet extracts 2048-d embeddings from best crops
-4. **Cross-Camera Matching** — Departed tracks from cam 1 are matched to new tracks on cam 2:
-   - `S_app = cosine_similarity(feat_a, feat_b)` — appearance similarity
-   - `S_time = exp(-(dt - mu)^2 / (2*sigma^2))` — Gaussian temporal plausibility
-   - `confidence = S_app * (time_floor + (1 - time_floor) * S_time)` — appearance-first scoring
+Place this file in the `checkpoints/` directory. See `checkpoints/README.md`.
 
 ---
 
-## Project Structure
+## Dataset (CityFlowV2)
+
+Dataset root: **`data/cityflow_v2/extracted/`**
+
+- **train/** — S01, S04, etc.; each scene has cameras (e.g. c001, c002) with `vdo.avi`, `gt/gt.txt`, etc.
+- **test/** — S06 with c041–c046 (no public GT).
+- Structure follows AI City Challenge Track 1 (MTMC tracking). See `data/cityflow_v2/extracted/ReadMe.txt` if present.
+
+---
+
+## CityFlow evaluation and example videos
+
+- **Two-camera ReID (with GT):**  
+  `python scripts/eval_cityflow_2cam.py --data-root data/cityflow_v2/extracted --ckpt checkpoints/clip_senet_cityflow.pth --scene S01 --cam-a c001 --cam-b c002`
+
+- **Test set (S06) submission:**  
+  `python scripts/eval_cityflow_testset.py --data-root data/cityflow_v2/extracted --ckpt checkpoints/clip_senet_cityflow.pth`
+
+- **Example videos** (same vehicle in two cameras) are under `results/reid_example_c001_c002/`, `results/reid_example_c001_c004/`, `results/reid_example_c004_c005/` (generated with the CityFlow model). See `results/CityFlowV2_results_table.md` for metrics.
+
+---
+
+## Project structure
 
 ```
 .
-├── README.md                       # This file
-├── requirements.txt                # Python dependencies
-├── clip_senet/                     # Re-ID model implementation
-│   ├── model.py                    #   Full CLIP-SENet model
-│   ├── backbone.py                 #   ResNeXt101-IBN-a backbone
-│   ├── sem.py                      #   Semantic Extraction Module (CLIP)
-│   ├── afem.py                     #   Adaptive Fine-grained Enhancement Module
-│   ├── losses.py                   #   Smooth CE + Supervised Contrastive Loss
-│   ├── evaluate.py                 #   mAP, CMC, k-reciprocal re-ranking
-│   └── data/                       #   VeRi-776 dataloaders
+├── README.md
+├── requirements.txt
+├── checkpoints/                    # Place clip_senet_cityflow.pth here
+│   └── README.md
+├── data/
+│   └── cityflow_v2/extracted/      # CityFlowV2 dataset
+├── clip_senet/                     # Re-ID architecture (saved)
+│   ├── model.py                    #   CLIP-SENet
+│   ├── backbone.py                 #   ResNeXt101-IBN-a
+│   ├── sem.py                      #   Semantic Extraction (CLIP)
+│   ├── afem.py                     #   Adaptive Fine-grained Module
+│   ├── losses.py
+│   ├── evaluate.py
+│   └── data/
+├── configs/                         # Training configs
+├── mtmc_product/                   # MTMC app
+│   ├── run.py
+│   ├── config.yaml                 #   Uses checkpoints/clip_senet_cityflow.pth
+│   ├── pipeline.py
+│   ├── tracker.py
+│   ├── feature_extractor.py
+│   ├── matcher.py
+│   └── web/
 ├── scripts/
-│   └── eval_local.py               # Local evaluation script (saves results + crops)
+│   ├── eval_cityflow_2cam.py       # Two-camera ReID (GT)
+│   ├── eval_cityflow_testset.py   # Test set submission
+│   ├── make_mtmc_video.py          # MTMC example videos
+│   ├── make_reid_example.py
+│   ├── make_reid_video.py
+│   └── train.py
 ├── notebooks/
-│   └── train_clip_senet_colab.ipynb # Google Colab training notebook
-├── configs/
-│   └── clip_senet.yaml             # Training configuration
-├── mtmc_product/                   # Multi-camera product
-│   ├── run.py                      #   Entry point
-│   ├── config.yaml                 #   Product configuration
-│   ├── pipeline.py                 #   Main processing pipeline
-│   ├── tracker.py                  #   BoT-SORT single-camera tracker
-│   ├── feature_extractor.py        #   CLIP-SENet inference wrapper
-│   ├── matcher.py                  #   Cross-camera appearance+temporal matcher
-│   └── web/                        #   Flask dashboard (HTML/CSS/JS + SSE)
-├── video_enhancer/                 # 4x super-resolution with Real-ESRGAN
-│   └── enhance.py
-├── results/                        # Evaluation outputs
-│   ├── eval_veri776.json           #   Benchmark results JSON
-│   ├── eval_crops/                 #   Retrieval visualisations (query + top-k gallery)
-│   └── mtmc_matches/               #   MTMC match crops + matches.json
-└── gils_learning/                  # Theory, math, and architecture documentation
+│   ├── train_clip_senet_colab.ipynb
+│   └── train_cityflow_colab.ipynb
+├── results/
+│   ├── CityFlowV2_results_table.md
+│   ├── reid_example_c001_c002/     # Example outputs (CityFlow model)
+│   ├── reid_example_c001_c004/
+│   ├── reid_example_c004_c005/
+│   ├── eval_cityflow_*_cityflow_ckpt.json
+│   ├── eval_cityflow_testset.json
+│   ├── eval_cityflow_testset.txt
+│   └── mtmc_matches/               # App output (matches + crops)
+└── videos/                         # Optional; or use app upload
 ```
 
 ---
 
-## Training (Google Colab)
+## Architecture (CLIP-SENet)
 
-Use `notebooks/train_clip_senet_colab.ipynb`:
+- **ResNeXt101-IBN-a** backbone → 2048-d appearance features  
+- **SEM** — frozen CLIP ViT-B/32 → 512-d semantic features  
+- **AFEM** — adaptive refinement → fused, L2-normalised embedding  
+- Implemented in `clip_senet/model.py`, `backbone.py`, `sem.py`, `afem.py`.
 
-1. Upload the project to Colab
-2. Set Runtime to GPU (A100 recommended for best results)
-3. Run all cells — GPU-aware auto-tuning sets batch size and epochs automatically
-4. Download the checkpoint `.pth` file when done
-
----
-
-## Theory & Math
-
-See `gils_learning/` for deep theoretical documentation with equations, figures, and intuitions covering:
-- ResNeXt101-IBN-a backbone
-- CLIP vision encoder
-- Supervised Contrastive Loss
-- k-reciprocal re-ranking
-- Full architecture and data flow
+Training: use `notebooks/train_cityflow_colab.ipynb` for CityFlow fine-tuning (and `train_clip_senet_colab.ipynb` for VeRi776 pretrain if needed).

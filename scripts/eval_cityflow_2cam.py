@@ -12,7 +12,7 @@ No model changes. No training. Just evaluation.
 Usage:
   python scripts/eval_cityflow_2cam.py \
       --data-root data/cityflow_v2/extracted \
-      --ckpt /path/to/clip_senet_veri776-2.pth \
+      --ckpt checkpoints/clip_senet_cityflow.pth \
       --scene S01 --cam-a c001 --cam-b c002
 
 Recommended pairs (S01, highway, training set with GT):
@@ -391,12 +391,12 @@ Examples:
   # Default: S01, c001 -> c002
   python scripts/eval_cityflow_2cam.py \\
       --data-root data/cityflow_v2/extracted \\
-      --ckpt clip_senet_veri776-2.pth
+      --ckpt checkpoints/clip_senet_cityflow.pth
 
   # Custom pair
   python scripts/eval_cityflow_2cam.py \\
       --data-root data/cityflow_v2/extracted \\
-      --ckpt clip_senet_veri776-2.pth \\
+      --ckpt checkpoints/clip_senet_cityflow.pth \\
       --scene S01 --cam-a c004 --cam-b c005
 """,
     )

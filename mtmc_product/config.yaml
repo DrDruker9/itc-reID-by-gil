@@ -1,41 +1,44 @@
+# MTMC app config. Paths are relative to project root when running: python -m mtmc_product.run
+# Use the CityFlow-trained checkpoint only (place clip_senet_cityflow.pth in checkpoints/)
+
 cameras:
   cam1:
-    video_path: "/Users/gildruker/itc mtmc paper implimetation/videos/DEK-CCTV-0037.mp4"
-    name: "DEK-CCTV-0037"
+    video_path: "videos/DEK-CCTV-0037.mp4"
+    name: "Camera 1"
   cam2:
-    video_path: "/Users/gildruker/itc mtmc paper implimetation/videos/DEK-CCTV-0038.mp4"
-    name: "DEK-CCTV-0038"
+    video_path: "videos/DEK-CCTV-0038.mp4"
+    name: "Camera 2"
 
 travel_time:
-  expected_seconds: 75         # midpoint of 30-120s range
-  tolerance_seconds: 30        # covers ~30-120s within ±1.5 sigma
+  expected_seconds: 75
+  tolerance_seconds: 30
 
 pipeline:
-  process_every_n: 3           # process every 3rd frame (~10 fps from 30 fps video)
+  process_every_n: 3
 
 detection:
   model: "yolo11l.pt"
-  confidence_threshold: 0.4    # balanced: catches vehicles without too many false tracks
-  imgsz: 640                   # explicit YOLO input size (avoids wasting time on large frames)
-  vehicle_classes: [1, 2, 3, 5, 7]  # COCO: 1=bicycle, 2=car, 3=motorcycle, 5=bus, 7=truck
+  confidence_threshold: 0.4
+  imgsz: 640
+  vehicle_classes: [1, 2, 3, 5, 7]
 
 tracking:
-  tracker_type: "bytetrack"    # ByteTrack recovers low-confidence detections in 2nd round
-  max_age: 30                  # frames before track is removed (~3s with frame skipping)
-  min_hits: 1                  # lowered from 3: confirm tracks faster, matching threshold guards quality
+  tracker_type: "bytetrack"
+  max_age: 30
+  min_hits: 1
 
 matching:
   confidence_threshold: 0.7
-  max_gallery_age: 300         # seconds before removing unmatched gallery entries
-  time_floor: 0.7              # temporal score floor: 0.7 = time can only reduce by 30%
+  max_gallery_age: 300
+  time_floor: 0.7
 
 reid:
-  checkpoint: "/Users/gildruker/Downloads/clip_senet_veri776-2.pth"
+  checkpoint: "checkpoints/clip_senet_cityflow.pth"
   image_size: 320
-  device: "auto"               # auto | cpu | cuda | mps
-  half: true                   # FP16 on GPU/MPS for faster inference
+  device: "auto"
+  half: true
 
 web:
   host: "0.0.0.0"
   port: 8080
-  fps: 10                      # frame update rate to browser
+  fps: 10

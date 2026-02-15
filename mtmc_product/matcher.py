@@ -66,9 +66,8 @@ class CrossCameraMatcher:
 
     def _appearance_score(self, feat_a: np.ndarray, feat_b: np.ndarray) -> float:
         """Cosine similarity in [0, 1]."""
-        # Features are already L2-normalised, so dot product = cosine sim
         sim = float(np.dot(feat_a, feat_b))
-        return max(0.0, sim)  # clamp negatives to 0
+        return max(0.0, sim)
 
     def query(self, track: Track, feature: np.ndarray) -> Match | None:
         """
@@ -81,20 +80,15 @@ class CrossCameraMatcher:
         best_match = None
         best_conf = 0.0
         best_idx = -1
-
         query_time = track.first_seen_time
 
         for i, (g_track, g_feat, g_depart_time) in enumerate(self.gallery):
             travel_time = query_time - g_depart_time
-
-            # Skip if travel time is negative (cam2 track appeared before cam1 departed)
             if travel_time < 0:
                 continue
 
             s_app = self._appearance_score(g_feat, feature)
             s_time = self._temporal_score(travel_time)
-            # Appearance-first: time can only reduce score by (1 - time_floor)
-            # e.g. time_floor=0.7 → worst-case temporal penalty is 30%
             confidence = s_app * (self.time_floor + (1.0 - self.time_floor) * s_time)
 
             if confidence > best_conf:
@@ -113,7 +107,6 @@ class CrossCameraMatcher:
                 )
 
         if best_match is not None and best_conf >= self.conf_thresh:
-            # Remove matched entry from gallery
             self.gallery.pop(best_idx)
             return best_match
 

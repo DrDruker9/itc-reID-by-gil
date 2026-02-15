@@ -104,12 +104,13 @@ class CameraPipeline:
 
 
 def _draw_tracks(frame: np.ndarray, tracks: list[Track], color=(0, 255, 0)) -> np.ndarray:
-    """Draw bounding boxes and track IDs on frame."""
+    """Draw bounding boxes and track IDs on frame. Uses display_id when set (same ID as first camera after match)."""
     annotated = frame.copy()
     for trk in tracks:
         x1, y1, x2, y2 = trk.bbox
         cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
-        label = f"ID {trk.track_id}"
+        id_label = trk.display_id if trk.display_id is not None else trk.track_id
+        label = f"ID {id_label}"
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
         cv2.rectangle(annotated, (x1, y1 - th - 8), (x1 + tw + 4, y1), color, -1)
         cv2.putText(annotated, label, (x1 + 2, y1 - 4),
@@ -135,15 +136,21 @@ class MTMCPipeline:
         os.makedirs(self.output_dir, exist_ok=True)
         self.results_json_path = os.path.join(self.output_dir, "matches.json")
 
+        # Project root for resolving relative paths in config
+        project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
         # Shared config
         det_cfg = cfg["detection"]
         trk_cfg = cfg["tracking"]
         cam_cfg = cfg["cameras"]
 
-        # Re-ID feature extractor
+        # Re-ID feature extractor (resolve relative checkpoint path)
         reid_cfg = cfg["reid"]
+        ckpt_path = reid_cfg["checkpoint"]
+        if not os.path.isabs(ckpt_path):
+            ckpt_path = os.path.join(project_root, ckpt_path)
         self.feature_extractor = FeatureExtractor(
-            checkpoint_path=reid_cfg["checkpoint"],
+            checkpoint_path=ckpt_path,
             image_size=reid_cfg.get("image_size", 224),
             device=reid_cfg.get("device", "auto"),
             half=reid_cfg.get("half", False),
@@ -164,10 +171,16 @@ class MTMCPipeline:
         pipe_cfg = cfg.get("pipeline", {})
         process_every_n = pipe_cfg.get("process_every_n", 1)
 
-        # Per-camera pipelines
+        # Per-camera pipelines (resolve relative video paths)
+        v1 = cam_cfg["cam1"]["video_path"]
+        v2 = cam_cfg["cam2"]["video_path"]
+        if not os.path.isabs(v1):
+            v1 = os.path.join(project_root, v1)
+        if not os.path.isabs(v2):
+            v2 = os.path.join(project_root, v2)
         self.cam1 = CameraPipeline(
             name=cam_cfg["cam1"]["name"],
-            video_path=cam_cfg["cam1"]["video_path"],
+            video_path=v1,
             tracker=BoTSORTTracker(
                 model_name=det_cfg["model"],
                 confidence_threshold=det_cfg["confidence_threshold"],
@@ -181,7 +194,7 @@ class MTMCPipeline:
         )
         self.cam2 = CameraPipeline(
             name=cam_cfg["cam2"]["name"],
-            video_path=cam_cfg["cam2"]["video_path"],
+            video_path=v2,
             tracker=BoTSORTTracker(
                 model_name=det_cfg["model"],
                 confidence_threshold=det_cfg["confidence_threshold"],
@@ -292,7 +305,6 @@ class MTMCPipeline:
                 if frame1 is not None:
                     annotated1 = _draw_tracks(frame1, confirmed1, color=(0, 255, 0))
 
-                    # Collect crops for batch extraction
                     dep_crops = []
                     dep_tracks = []
                     for trk in departed1:
@@ -310,7 +322,6 @@ class MTMCPipeline:
                 if frame2 is not None:
                     annotated2 = _draw_tracks(frame2, confirmed2, color=(255, 200, 0))
 
-                    # Collect crops for batch extraction
                     conf_crops = []
                     conf_tracks = []
                     for trk in confirmed2:
@@ -323,18 +334,14 @@ class MTMCPipeline:
                             trk.feature = feat
                             match = self.matcher.query(trk, feat)
                             if match is not None:
+                                trk.display_id = match.cam1_track_id
                                 self.matches.append(match)
                                 match_idx = len(self.matches)
-
-                                # Save crops to disk and record to JSON
                                 record = self._save_match(match, match_idx)
                                 self._match_records.append(record)
                                 self._write_results_json()
-
-                                # Encode crops as base64 for the UI
                                 cam1_b64 = _encode_crop_b64(match.cam1_crop)
                                 cam2_b64 = _encode_crop_b64(match.cam2_crop)
-
                                 self._emit("match", {
                                     "match_id": match_idx,
                                     "cam1_track_id": match.cam1_track_id,

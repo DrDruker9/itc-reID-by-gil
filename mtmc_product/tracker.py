@@ -30,6 +30,7 @@ class Track:
     best_crop: np.ndarray | None = None       # BGR crop with highest confidence
     best_crop_conf: float = 0.0
     feature: np.ndarray | None = None         # CLIP-SENet embedding (set externally)
+    display_id: int | None = None             # when set (after cross-cam match), show this ID instead of track_id
 
 
 def _crop_from_frame(frame: np.ndarray, bbox: np.ndarray) -> np.ndarray:

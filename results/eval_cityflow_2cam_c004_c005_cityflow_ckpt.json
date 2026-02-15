@@ -4,7 +4,7 @@
   "split": "train",
   "camera_a": "c004",
   "camera_b": "c005",
-  "checkpoint": "clip_senet_veri776-2.pth",
+  "checkpoint": "clip_senet_cityflow.pth",
   "fps": 10.0,
   "bias_a": 2.177,
   "bias_b": 2.235,
@@ -19,18 +19,18 @@
   },
   "results": {
     "appearance_plus_time_gate": {
-      "mAP": 53.41,
-      "Rank-1": 35.0,
-      "Rank-5": 78.75,
-      "Rank-10": 95.0,
+      "mAP": 98.75,
+      "Rank-1": 97.5,
+      "Rank-5": 100.0,
+      "Rank-10": 100.0,
       "num_queries": 81,
       "num_valid_queries": 80
     },
     "appearance_only": {
-      "mAP": 43.68,
-      "Rank-1": 26.25,
-      "Rank-5": 63.75,
-      "Rank-10": 85.0,
+      "mAP": 96.25,
+      "Rank-1": 92.5,
+      "Rank-5": 100.0,
+      "Rank-10": 100.0,
       "num_queries": 81,
       "num_valid_queries": 80
     }

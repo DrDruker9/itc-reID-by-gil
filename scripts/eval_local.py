@@ -127,6 +127,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ckpt", required=True, help="Path to .pth checkpoint")
     parser.add_argument("--data", required=True, help="VeRi DATA_ROOT with list files")
+    parser.add_argument("--device", default="auto", choices=("auto", "cpu", "cuda", "mps"),
+                        help="Device: auto | cpu | cuda | mps (default: auto)")
     parser.add_argument("--image-size", type=int, default=320, help="Image size (default 320)")
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--num-workers", type=int, default=4)
@@ -140,7 +142,9 @@ def main():
     parser.add_argument("--output-dir", default=None, help="Output directory (default: results/eval_crops)")
     args = parser.parse_args()
 
-    if torch.cuda.is_available():
+    if args.device != "auto":
+        device = torch.device(args.device)
+    elif torch.cuda.is_available():
         device = torch.device("cuda")
     elif hasattr(torch.backends, "mps") and torch.backends.mps.is_available():
         device = torch.device("mps")

@@ -14,19 +14,28 @@ build/
 venv/
 env/
 
-# Data and large files (don't commit datasets or checkpoints)
-data/
-videos/*.mp4
-videos/**/*.mp4
+# Large binaries (allow checkpoints/clip_senet_cityflow.pth for submission)
 *.pth
+!checkpoints/clip_senet_cityflow.pth
 *.pt
 *.zip
 *.part
+
+# Data: allow data/cityflow_v2/ for submission; ignore cache and raw downloads
+data/.gdown_cache/
+data/*.zip
+data/*.part
+data/cityflow/
+
+# Videos (optional; use app upload or place in videos/)
+videos/*.mp4
+videos/**/*.mp4
+
 mtmc_product/uploads/
 
-# Results (optional: remove if you want to track results)
-results/eval_crops/
+# Run artifacts
 results/mtmc_matches/*.jpg
+results/mtmc_matches/matches.json
 
 # IDE / editor
 .idea/
